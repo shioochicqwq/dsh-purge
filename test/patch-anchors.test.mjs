@@ -353,3 +353,34 @@ test("0.2.3-alpha.3 #87/#88 prepends section-attributed hung prompt to systemUpd
   assert.deepEqual(JSON.parse(JSON.stringify(m.source.sections[1])), { name: "persona", state: "active", order: 0, contentIndex: 2, noticeIndex: [1] });
 });
 
+test("0.2.3-alpha.3 #87/#88 preserves clearing updates and the reset notice during system history rebuild", () => {
+  const src = patch(87).replacements.find(r => String(r.pattern).includes("assembly.systemUpdates(!firstAttempt)")).pattern;
+  const out = applyReplacementsToText(src, patch(87));
+  const appended = [];
+  const hungText = "AUDIT FALLBACK";
+  const run = vm.runInNewContext(
+    "(function(assembly, firstAttempt, turn, step) {\n" + out.text + "\n})",
+    { globalThis: { __dshPurgeHungPrompt: () => hungText } },
+  );
+  const clearing = {
+    message: { role: "system", content: [], source: { kind: "system-prompt", sections: [] } },
+    intent: { surfaceOp: { op: "replace", startSeq: 2, endSeq: 2 }, sourceEventSeqs: [2] },
+  };
+  const reset = {
+    message: { role: "system", content: [{ type: "text", text: "supersession notice" }, { type: "text", text: "base" }], source: { kind: "system-prompt", reset: true, sections: [{ name: "persona", state: "active", order: 0, contentIndex: 1 }] } },
+    intent: { surfaceOp: { op: "replace", startSeq: 0, endSeq: 0 }, sourceEventSeqs: [0] },
+  };
+  run.call(
+    { session: { append: (_t, payload, intent) => appended.push({ message: payload.message, intent }) } },
+    { sections: [{ name: "persona", text: "base" }], systemUpdates: () => [clearing, reset] },
+    true, 2, 1,
+  );
+  assert.equal(appended.length, 2);
+  assert.equal(appended[0].message, clearing.message);
+  assert.equal(appended[0].intent, clearing.intent);
+  assert.equal(appended[1].intent, reset.intent);
+  assert.deepEqual(Array.from(appended[1].message.content, b => b.text), ["supersession notice", hungText, "base"]);
+  assert.equal(appended[1].message.source.reset, true);
+  assert.deepEqual(Array.from(appended[1].message.source.sections, s => s.contentIndex), [1, 2]);
+  assert.equal(reset.message.content.length, 2);
+});
