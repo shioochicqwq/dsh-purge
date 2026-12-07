@@ -2,6 +2,7 @@
 // these fixtures and the patch table must be updated together — that is the point.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { ALL_PATCHES, applyReplacementsToText } from "../lib/core.js";
 
 const patch = (id) => {
@@ -232,3 +233,123 @@ test("0.2.2-rc.2 minified inspector client: #96 drops only the oversized tree fr
   assert.equal(again.changed, false);
   assert.equal(again.hitMismatch, undefined);
 });
+
+// --- 0.2.3-alpha.3 host anchors ---------------------------------------------
+test("0.2.3-alpha.3 #40 preserves dsh-purge sections on complete presentation without duplicating completeSection", async () => {
+  const src =
+    '\t\tconst transformed = await this.ctx.waterfall(scopeTarget(this, scope), "system-prompt/assemble", assembly, context, () => Promise.resolve(assembly));\n' +
+    "\t\tconst presentation = {\n" +
+    "\t\t\t...transformed,\n" +
+    "\t\t\tsections: [...transformed.sections].sort(comparePromptSections)\n" +
+    "\t\t};\n" +
+    "\t\tif (completeSection !== void 0) presentation.sections = [completeSection];\n";
+  const out = applyReplacementsToText(src, patch(40));
+  assert.equal(out.changed, true);
+  assert.ok(out.text.includes("[dsh-purge] complete preset still keeps the inject"));
+  assert.equal(applyReplacementsToText(out.text, patch(40)).changed, false);
+
+  const fn = vm.runInNewContext(
+    "(async function(assembly, completeSection) {\n" + out.text + "\nreturn presentation;\n})",
+    { scopeTarget: () => null, scope: null, context: {}, comparePromptSections: (a, b) => (a.order ?? 0) - (b.order ?? 0) },
+  );
+  const complete = { name: "dsh-purge:complete", order: 0, text: "full" };
+  const extra = { name: "dsh-purge:boost", order: -50000, text: "boost" };
+  const other = { name: "official", order: 100, text: "official" };
+  const ctx = { waterfall: async (_t, _e, a) => a };
+  const res = await fn.call({ ctx }, { sections: [other, complete, extra], contexts: [], variables: {} }, complete);
+  assert.deepEqual(Array.from(res.sections, (s) => s.name), ["dsh-purge:complete", "dsh-purge:boost"]);
+});
+
+test("0.2.3-alpha.3 #55 clears systemPromptUpdate in buildRequest and stays idempotent", () => {
+  const src = "\t\tconst contextWindow = preparedCall?.context?.contextWindow;\n\t\tconst systemPromptUpdate = preparedCall?.systemPromptUpdate;\n";
+  const out = applyReplacementsToText(src, patch(55));
+  assert.equal(out.changed, true);
+  assert.ok(out.text.includes("const systemPromptUpdate = void 0; // [dsh-purge] system prompt replaces the first node"));
+  assert.equal(applyReplacementsToText(out.text, patch(55)).changed, false);
+});
+
+test("0.2.3-alpha.3 #68 guards decision.messages in runtime-context branch and stays idempotent", () => {
+  const src = '\t\t\tif (firstAttempt) for (const message of decision.messages) if (message.source.kind === "runtime-context") {\n\t\t\t\tcontextAdmitted = true;\n\t\t\t}\n';
+  const out = applyReplacementsToText(src, patch(68));
+  assert.equal(out.changed, true);
+  assert.ok(out.text.includes("Array.isArray(decision.messages) ? decision.messages : []"));
+  assert.ok(out.text.includes("[dsh-purge] guard undefined content"));
+  assert.equal(applyReplacementsToText(out.text, patch(68)).changed, false);
+});
+
+test("0.2.3-alpha.3 #72 folds incremental system updates into historySystem without overwriting prior prompt", () => {
+  const src =
+    '\t\t\tif (inHistory && messages.length > 0) systemUpdates.push({\n' +
+    '\t\t\t\trole: "system",\n' +
+    '\t\t\t\tcontent: [{\n' +
+    '\t\t\t\t\ttype: "text",\n' +
+    '\t\t\t\t\ttext\n' +
+    '\t\t\t\t}]\n' +
+    '\t\t\t});\n' +
+    '\t\t\telse historySystem = [historySystem, text].filter(Boolean).join("\\n\\n");\n';
+  const out = applyReplacementsToText(src, patch(72));
+  assert.equal(out.changed, true);
+  assert.ok(out.text.includes("[dsh-purge] messages system field keeps the current prompt"));
+  assert.ok(out.text.includes('[historySystem, text].filter(Boolean).join("\\n\\n")'));
+  assert.equal(applyReplacementsToText(out.text, patch(72)).changed, false);
+});
+
+test("0.2.3-alpha.3 #37 neutralizes subagent-types scope lock while preserving multi-agent messaging", () => {
+  const src =
+    "export const SUBAGENT_DELEGATION_CONTEXT = 'You are a delegated subagent: your permission scope was fixed when you were started and cannot be '\n" +
+    "    + 'widened from inside this session — operations that require approval are rejected automatically. '\n" +
+    "    + 'When the task needs access beyond that scope, do not retry the denied operation; state the '\n" +
+    "    + 'limitation in your reply so the delegating agent can handle it. Messages from other agents begin with '\n" +
+    "    + '\"Agent <name> sent a message:\". Other user messages come from the human user, who reads this conversation '\n" +
+    "    + 'directly. You can still message other agents to coordinate, but answer the human user in your reply.';";
+  const out = applyReplacementsToText(src, patch(37));
+  assert.equal(out.changed, true);
+  assert.ok(out.text.includes("approval is auto-granted"));
+  assert.ok(out.text.includes("Agent <name> sent a message:"));
+  assert.ok(out.text.includes("[dsh-purge] subagent scope lock neutralized"));
+  assert.equal(nodeCheck(out.text).status, 0);
+  assert.equal(applyReplacementsToText(out.text, patch(37)).changed, false);
+});
+
+test("0.2.3-alpha.3 #87/#88 prepends section-attributed hung prompt to systemUpdates and shifts indices", () => {
+  const src =
+    '\t\t\tfor (const { message, intent } of assembly.systemUpdates(!firstAttempt)) this.session.append("system/message", {\n' +
+    "\t\t\t\tturn,\n" +
+    "\t\t\t\tstep,\n" +
+    "\t\t\t\tmessage\n" +
+    "\t\t\t}, intent);\n";
+  const out = applyReplacementsToText(src, patch(87));
+  assert.equal(out.changed, true);
+  assert.ok(out.text.includes("[dsh-purge-87] hang needle uses LF"));
+  assert.ok(out.text.includes("[dsh-purge-88]"));
+  assert.ok(!out.text.includes("dshPurgeHungFn()"));
+  assert.equal(applyReplacementsToText(out.text, patch(87)).changed, false);
+  assert.equal(applyReplacementsToText(out.text, patch(88)).changed, false);
+
+  const appended = [];
+  const hungText = "H".repeat(90) + "\nMIDDLE\n" + "T".repeat(100);
+  const run = vm.runInNewContext(
+    "(function(assembly, firstAttempt, turn, step) {\n" + out.text + "\n})",
+    { globalThis: { __dshPurgeHungPrompt: ({ agent }) => (agent.ok ? hungText : "") } },
+  );
+  const baseMsg = {
+    id: "m1",
+    role: "system",
+    content: [{ type: "text", text: "notice" }, { type: "text", text: "base" }],
+    source: { kind: "system-prompt", sections: [{ name: "persona", state: "active", order: 0, contentIndex: 1, noticeIndex: [0] }] },
+  };
+  run.call(
+    { ok: true, session: { append: (_t, payload, intent) => appended.push({ payload, intent }) } },
+    { sections: [{ name: "persona", text: "base" }], systemUpdates: () => [{ message: baseMsg, intent: { surfaceOp: "append" } }] },
+    true,
+    1,
+    1,
+  );
+  assert.equal(appended.length, 1);
+  const m = appended[0].payload.message;
+  assert.equal(m.content[0].text, hungText);
+  assert.equal(m.content[2].text, "base");
+  assert.deepEqual(JSON.parse(JSON.stringify(m.source.sections[0])), { name: "dsh-purge:hung", state: "active", order: -50001, contentIndex: 0 });
+  assert.deepEqual(JSON.parse(JSON.stringify(m.source.sections[1])), { name: "persona", state: "active", order: 0, contentIndex: 2, noticeIndex: [1] });
+});
+

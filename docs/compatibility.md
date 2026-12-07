@@ -16,6 +16,7 @@
 
 | 宿主发行 | 状态 | 依据 / 备注 |
 | --- | --- | --- |
+| 0.2.3-alpha.3 | `compatible` | 官方 npm 0.2.3-alpha.3 隔离副本 74 条补丁（56 applied / 零漂移）、35 个修改 JS 全部通过语法校验、二次应用字节级幂等；#37/#40/#53/#55/#68/#72/#87/#88 已补适配锚点（含结构化 `systemUpdates()` 归属校验）。桌面端与 Windows 未复测。 |
 | 0.2.2-rc.3 | `compatible` | 官方 rc.3 隔离副本 74 条补丁（本分支已移除 14 条权限补丁）/ 二次应用幂等；真实 Host Loader 预设注册通过。**Windows rc.3 未复测补丁。** |
 | 0.2.2-rc.2 | `compatible` | 同上批次验证 |
 | 0.2.2-rc.1 | `compatible` | 仍未完整适配：六项旧补丁 #14/#17/#60/#62/#67/#74 保持原定义未修（见 [§2](#c-boundary)） |
@@ -70,6 +71,7 @@
 | --- | --- | --- |
 | #32 | `harness-dev-context` | `legacyParagraph` 匹配常量，改了会漏历史段落 |
 | #36 | `tool-fs` | 措辞已由审批补丁写成 `Approval is auto-granted.` |
+| #53 | `web-app-lib` | 0.2.3-alpha.3 起 `dsh-web-app/lib/index.js` 不再承载 Web GUI 禁止文案，文案仅保留在 `harness-dev-context` |
 | #62 | `dsh-tools` | rc.3 把判断只留在 `types/index.js` |
 
 - #50 **不是** optional，而是补了等价的"已达成"标记；#76 声明 `silentWhenMissing`，缺失时判 `skipped` 而不报红。
