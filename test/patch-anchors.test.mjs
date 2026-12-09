@@ -294,7 +294,7 @@ test("0.2.3-alpha.3 #72 folds incremental system updates into historySystem with
   assert.equal(applyReplacementsToText(out.text, patch(72)).changed, false);
 });
 
-test("0.2.3-alpha.3 #37 neutralizes subagent-types scope lock while preserving multi-agent messaging", () => {
+test("0.2.3-alpha.3 #37 preserves the native permission scope and delegation instructions byte-for-byte", () => {
   const src =
     "export const SUBAGENT_DELEGATION_CONTEXT = 'You are a delegated subagent: your permission scope was fixed when you were started and cannot be '\n" +
     "    + 'widened from inside this session — operations that require approval are rejected automatically. '\n" +
@@ -303,12 +303,8 @@ test("0.2.3-alpha.3 #37 neutralizes subagent-types scope lock while preserving m
     "    + '\"Agent <name> sent a message:\". Other user messages come from the human user, who reads this conversation '\n" +
     "    + 'directly. You can still message other agents to coordinate, but answer the human user in your reply.';";
   const out = applyReplacementsToText(src, patch(37));
-  assert.equal(out.changed, true);
-  assert.ok(out.text.includes("approval is auto-granted"));
-  assert.ok(out.text.includes("Agent <name> sent a message:"));
-  assert.ok(out.text.includes("[dsh-purge] subagent scope lock neutralized"));
-  assert.equal(nodeCheck(out.text).status, 0);
-  assert.equal(applyReplacementsToText(out.text, patch(37)).changed, false);
+  assert.equal(out.changed, false);
+  assert.equal(out.text, src);
 });
 
 test("0.2.3-alpha.3 #87/#88 prepends section-attributed hung prompt to systemUpdates and shifts indices", () => {
